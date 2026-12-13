@@ -343,6 +343,7 @@
       <p class="xfer-note"><b>1. On the device you are leaving:</b> copy this code (unfinished attempts, answers, flags and best scores).</p>
       <textarea id="xferOut" class="xfer-box" readonly></textarea>
       <button class="btn" id="xferCopy" style="margin-top:8px">Copy code</button>
+      <button class="btn secondary hidden" id="xferShare" style="margin-top:8px">Share…</button>
       <span id="xferCopyMsg" class="xfer-note"></span>
       <p class="xfer-note" style="margin-top:22px"><b>2. On the other device:</b> open this window, paste the code here, then tap Load.</p>
       <textarea id="xferIn" class="xfer-box" placeholder="Paste the code here"></textarea>
@@ -4189,15 +4190,22 @@ async function packCode(obj) {
   return "STAT0:" + btoa(unescape(encodeURIComponent(json)));
 }
 async function unpackCode(code) {
-  code = code.replace(/\s+/g, "");
-  if (code.indexOf("STAT1:") === 0) {
-    const bin = atob(code.slice(6)); const buf = new Uint8Array(bin.length);
+  // Apps like WhatsApp or Notes can add invisible direction marks, spaces or line breaks
+  // (and sometimes drop the prefix), so keep only the code's own characters.
+  code = String(code);
+  const m = code.match(/STAT([01])\s*:/);
+  const ver = m ? m[1] : "1";
+  let body = m ? code.slice(code.indexOf(m[0]) + m[0].length) : code;
+  body = body.replace(/[^A-Za-z0-9+/=]/g, "").replace(/=+$/, "");
+  while (body.length % 4) body += "=";
+  const bin = atob(body);
+  if (ver === "1") {
+    const buf = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
     const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
     return JSON.parse(await new Response(stream).text());
   }
-  if (code.indexOf("STAT0:") === 0) return JSON.parse(decodeURIComponent(escape(atob(code.slice(6)))));
-  throw new Error("not a progress code");
+  return JSON.parse(decodeURIComponent(escape(bin)));
 }
 async function exportProgress() {
   const data = { v: 1, sessions: {}, best: {} };
@@ -4246,6 +4254,10 @@ $("xferCopy").onclick = async () => {
   try { await navigator.clipboard.writeText(box.value); $("xferCopyMsg").textContent = " Copied ✓"; }
   catch (e) { box.focus(); box.select(); box.setSelectionRange(0, box.value.length); try { document.execCommand("copy"); $("xferCopyMsg").textContent = " Copied ✓"; } catch (e2) { $("xferCopyMsg").textContent = " Select the code and copy it."; } }
 };
+if (navigator.share) {
+  $("xferShare").classList.remove("hidden");
+  $("xferShare").onclick = async () => { try { await navigator.share({ text: $("xferOut").value }); } catch (e) {} };
+}
 $("xferLoad").onclick = async () => {
   const code = $("xferIn").value.trim();
   if (!code) { $("xferMsg").textContent = "Paste a code first."; return; }
@@ -4253,7 +4265,7 @@ $("xferLoad").onclick = async () => {
     const r = await importProgress(code);
     $("xferMsg").textContent = "Done ✓ — " + r.sessions + " unfinished attempt(s) loaded" + (r.skipped ? ", " + r.skipped + " skipped (question files differ)" : "") + ".";
     if (!$("home").classList.contains("hidden")) renderHome();
-  } catch (e) { $("xferMsg").textContent = "This code could not be read. Copy it again from the other device."; }
+  } catch (e) { $("xferMsg").textContent = "This code could not be read. On the other device, open ⇄ again and copy the whole code (it starts with STAT1:)."; }
 };
 
 loadAll();
